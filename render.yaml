@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: daregiri
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run questions
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-helium
+      - key: GEMINI_THINKING_LEVEL
+        value: low
