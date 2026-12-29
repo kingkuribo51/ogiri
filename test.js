@@ -5,9 +5,15 @@ const {once}=require('node:events')
 const sockets=[]
 const ai=require('./ai')
 const real=process.argv.includes('--live')
-let generated,release
+let generated,release,forceError=null,aiCalls=0
 const generate=ai.generate
 ai.generate=async q=>{
+  aiCalls++
+  if(forceError){
+    const err=forceError
+    forceError=null
+    throw err
+  }
   if(real) return generated=await generate(q)
   await new Promise(resolve=>{release=resolve})
   return generated='今回の新しい回答'
@@ -55,12 +61,37 @@ async function run(){
   assert.equal((await soloWithSpec)[0],'2人以上で開演できます')
   let b=await enter({name:'B',code})
   if(!real){
+    const callsBefore=aiCalls
     const d=await enter({name:'D',create:true})
     const e=await enter({name:'E',code:d.ticket.code})
-    d.emit('play',{round:0,phase:'lobby',total:1})
+    d.emit('play',{round:0,phase:'lobby',total:1,useAi:false})
     await wait(e,x=>x.phase==='write')
-    release()
+    assert.equal(aiCalls,callsBefore,'AIなしモードではAPIを呼ばない')
+    d.emit('play',{round:1,phase:'write',answer:'Dのボケ'})
+    e.emit('play',{round:1,phase:'write',answer:'Eのボケ'})
+    await Promise.all([d,e].map(s=>wait(s,x=>x.phase==='guess')))
+    assert.equal(d.view.answers.length,3)
+    assert(!d.view.authors.includes('ai'))
+    assert.equal(d.view.skipAi,true)
     d.disconnect();e.disconnect()
+
+    const f=await enter({name:'F',create:true})
+    const g=await enter({name:'G',code:f.ticket.code})
+    forceError=Object.assign(Error('429 RESOURCE_EXHAUSTED quota exceeded'),{status:429})
+    const quotaNotice=once(f,'notice')
+    f.emit('play',{round:0,phase:'lobby',total:1,useAi:true})
+    await wait(g,x=>x.phase==='write')
+    assert((await quotaNotice)[0].includes('利用上限'))
+    f.emit('play',{round:1,phase:'write',answer:'Fのボケ'})
+    g.emit('play',{round:1,phase:'write',answer:'Gのボケ'})
+    await wait(f,x=>x.phase==='retry')
+    assert.equal(f.view.aiError?.code,'quota')
+    f.emit('play',{round:1,phase:'retry',skipAi:true})
+    await Promise.all([f,g].map(s=>wait(s,x=>x.phase==='guess')))
+    assert.equal(f.view.answers.length,3)
+    assert(!f.view.authors.includes('ai'))
+    assert(f.view.answers.includes('Fのボケ') && f.view.answers.includes('Gのボケ'))
+    f.disconnect();g.disconnect()
   }
   const c=await enter({name:'C',code})
   a.emit('play',{round:0,phase:'lobby',total:1})

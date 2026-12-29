@@ -34,7 +34,7 @@ function send(r){
   for(const {p,spectator} of recipients){
     if(!p.socket) continue
     const myDone=phase==='write'?!!p.answer:phase==='guess'?!!p.vote:false
-    const state={code,phase,host,round,total,players,spectators,specBusy,extras,spectator,me:p.id,myDone,q:card?.q,left:end?end-Date.now():0}
+    const state={code,phase,host,round,total,useAi:r.useAi,skipAi:!!r.skipAi,aiError:r.aiError||null,players,spectators,specBusy,extras,spectator,me:p.id,myDone,q:card?.q,left:end?end-Date.now():0}
     if(phase==='lobby' && publicOrigin) state.invite=new URL('/?room='+code,publicOrigin).href
     if(phase==='write') state.myAnswer=p.answer||''
     if(phase==='guess'){
@@ -58,20 +58,27 @@ function send(r){
     p.socket.emit('state',state)
   }
 }
+function notifyRoom(r,msg){
+  for(const x of [...r.players,...r.spectators]) x.socket?.emit('notice',msg)
+}
 function timed(r,phase,seconds,fn){
   clearTimeout(r.timer)
   r.phase=phase
   r.end=Date.now()+seconds*1000
-  r.timer=setTimeout(()=>{fn(r);send(r)},seconds*1000)
+  r.timer=setTimeout(()=>{fn(r);send(r)},seconds*1000).unref()
 }
 function start(r){
   r.card=r.cards[r.round++]
+  r.ai=null
+  r.failed=false
+  r.aiError=null
+  r.skipAi=!r.useAi
   for(const p of r.players){p.answer=null;p.vote=null}
   for(const s of r.spectators){s.answer=null;s.vote=null;s.busy=false}
   clearTimeout(r.timer)
   r.phase='write'
   r.end=0
-  think(r)
+  if(r.useAi) think(r)
 }
 function answersReady(r){
   return r.players.some(online) &&
@@ -85,9 +92,12 @@ let running=0
 async function think(r){
   r.ai=null
   r.failed=false
+  r.aiError=null
   if(running>=3){
     r.failed=true
+    r.aiError=ai.classifyError(Error('同時生成上限'))
     if(r.phase==='waiting') r.phase='retry'
+    send(r)
     return
   }
   running++
@@ -98,11 +108,17 @@ async function think(r){
   }catch(error){
     console.error('AI回答の生成失敗:',error.message)
     r.failed=true
+    r.aiError=ai.classifyError(error)
+    if(['quota','auth'].includes(r.aiError.code) && r.phase==='write'){
+      notifyRoom(r,r.aiError.title+'（提出後にAIなしで続行できます）')
+    }
   }finally{
     running--
   }
   if(r.phase==='waiting'){
     guess(r)
+    send(r)
+  }else if(r.failed && r.phase==='write'){
     send(r)
   }
 }
@@ -110,15 +126,19 @@ function guess(r){
   clearTimeout(r.timer)
   r.end=0
   const answeredSpecs=r.spectators.filter(s=>s.answer)
-  if(!r.ai || r.players.some(p=>p.answer===r.ai) || answeredSpecs.some(s=>s.answer===r.ai)){
-    r.phase=r.failed||r.ai?'retry':'waiting'
-    return
+  if(!r.skipAi){
+    const dup=r.ai && (r.players.some(p=>p.answer===r.ai) || answeredSpecs.some(s=>s.answer===r.ai))
+    if(!r.ai || dup){
+      if(dup) r.aiError=ai.classifyError(Error('回答重複'))
+      r.phase=r.failed||r.ai?'retry':'waiting'
+      return
+    }
   }
   for(const s of r.spectators){s.busy=false}
   const entrants=[...r.players.filter(p=>p.answer),...answeredSpecs]
-  r.rows=shuffle([{id:'ai',text:r.ai},{id:'best',text:r.card.best},
-    ...entrants.map(p=>({id:p.id,text:p.answer}))])
-  r.authors=['ai','best',...entrants.map(p=>p.id)]
+  const base=r.skipAi?[{id:'best',text:r.card.best}]:[{id:'ai',text:r.ai},{id:'best',text:r.card.best}]
+  r.rows=shuffle([...base,...entrants.map(p=>({id:p.id,text:p.answer}))])
+  r.authors=[...(r.skipAi?[]:['ai']),'best',...entrants.map(p=>p.id)]
   timed(r,'guess',120,show)
 }
 function show(r){
@@ -146,6 +166,8 @@ function lobby(r){
   r.phase='lobby'
   r.card=null
   r.round=0
+  r.aiError=null
+  r.skipAi=false
   r.players=r.players.filter(online)
   r.spectators=r.spectators.filter(online)
   for(const p of r.players){p.score=0;p.bonus=0;p.answer=null;p.vote=null}
@@ -190,7 +212,7 @@ io.on('connection',s=>{
         if(rooms.size>=100) return fail('ただいま満席です')
         let code
         do{code=String(randomInt(100000,1000000))}while(rooms.has(code))
-        room={code,players:[],spectators:[],total:3}
+        room={code,players:[],spectators:[],total:3,useAi:true}
         lobby(room)
         rooms.set(code,room)
       }
@@ -253,6 +275,7 @@ io.on('connection',s=>{
       if(r.players.filter(online).length<2) return fail('2人以上で開演できます')
       lobby(r)
       r.total=data.total
+      r.useAi=data.useAi!==false
       r.cards=shuffle(deck).slice(0,r.total)
       start(r)
     }else if(r.phase==='write' && typeof data.answer==='string'){
@@ -263,8 +286,15 @@ io.on('connection',s=>{
       if(answersReady(r)) guess(r)
       else if(edited) s.emit('notice','回答を修正しました')
     }else if(r.phase==='retry' && host){
-      r.phase='waiting'
-      think(r)
+      if(data.skipAi){
+        r.skipAi=true
+        r.aiError=null
+        guess(r)
+      }else{
+        r.skipAi=false
+        r.phase='waiting'
+        think(r)
+      }
     }else if(r.phase==='guess' && !p.vote){
       const v=data.vote
       const mine=r.rows.findIndex(row=>row.id===p.id)

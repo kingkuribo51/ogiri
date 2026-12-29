@@ -108,9 +108,17 @@ socket.on('state',s=>{
   $('game').hidden=false
   deadline=['guess','show'].includes(phase)?Date.now()+s.left:0
   tick()
-  $('room').textContent='部屋 '+s.code+(round?'　 第 '+round+' / '+total+' 席':'')+(spectator?'　【観戦中】':'')
+  $('room').textContent='部屋 '+s.code+(round?'　 第 '+round+' / '+total+' 席':'')+(round&&s.skipAi?'　【AIなし】':'')+(spectator?'　【観戦中】':'')
   $('progress').innerHTML=players.map(p=>'<span>'+(!p.online?'離席 ':p.done?'✓ ':'')+name(p.id)+(p.id===me?'（自分）':'')+'　'+p.score+'点</span>').join('')+
     (spectators.length?'<span class="spec">観戦 '+spectators.length+'人'+(s.specBusy?'（入力中）':'')+'</span>':'')
+  const alertEl=$('aiAlert')
+  if(phase==='write' && s.aiError && ['quota','auth'].includes(s.aiError.code)){
+    alertEl.hidden=false
+    alertEl.innerHTML='<b>'+esc(s.aiError.title)+'</b><br>'+esc(s.aiError.detail)
+  }else{
+    alertEl.hidden=true
+    alertEl.textContent=''
+  }
   if(old && old.phase===phase && old.round===round && ['write','guess'].includes(phase) &&
     old.myDone===s.myDone) return
   const board=$('board')
@@ -119,10 +127,11 @@ socket.on('state',s=>{
   if(phase==='lobby'){
     const count=players.filter(p=>p.online).length
     const chosen=$('total')?.value||total
+    const chosenAi=$('aiMode')?.value||(s.useAi===false?'0':'1')
     board.innerHTML='<div class="tag">'+(spectator?'観 戦 中':'開 演 前')+'</div><h2>部屋番号　'+s.code+'</h2><input readonly aria-label="招待リンク" id="link"><button class="outline" id="copy">招待リンクをコピー</button><h3>参加者　'+count+' / 8人</h3>'+
       players.map(p=>'<div class="line">'+name(p.id)+(p.id===host?'　席亭':'')+(p.online?'':'　離席中')+'</div>').join('')+
       (spectators.length?'<h3>観戦者　'+spectators.length+'人</h3><div class="line">'+spectators.map(esc).join('、')+'</div>':'')+
-      (!spectator && host===me?'<label>お題の数<select id="total"><option>1</option><option>3</option><option>5</option></select></label>':'')+button(count<2?'2人から開演できます':'開演する')
+      (!spectator && host===me?'<label>お題の数<select id="total"><option>1</option><option>3</option><option>5</option></select></label><label>モード<select id="aiMode"><option value="1">AIあり（模範解答＋AI＋みんな）</option><option value="0">AIなし（模範解答＋みんなのみ）</option></select></label>':'')+button(count<2?'2人から開演できます':'開演する')
     $('link').value=s.invite||location.href
     $('copy').onclick=async()=>{
       try{await navigator.clipboard.writeText($('link').value);notice('コピーしました')}
@@ -130,15 +139,20 @@ socket.on('state',s=>{
     }
     if(!spectator && host===me){
       $('total').value=chosen
+      $('aiMode').value=chosenAi
       $('next').disabled=count<2
-      $('next').onclick=()=>play({total:Number($('total').value)})
+      $('next').onclick=()=>play({total:Number($('total').value),useAi:$('aiMode').value==='1'})
     }
     return
   }
   if(phase==='waiting'){
     board.innerHTML=question+'<h3>AIが答えを考えています…</h3><p>答えがそろうと、120秒の予想タイムが始まります。</p>'
   }else if(phase==='retry'){
-    board.innerHTML=question+'<h3>AIの答えを用意できませんでした</h3><p>回答の重複または生成エラーがありました。皆さんの回答はそのままです。</p>'+button('AIにもう一度考えてもらう')
+    const errTitle=s.aiError?.title||'AIの答えを用意できませんでした'
+    const errDetail=s.aiError?.detail||'回答の重複または生成エラーがありました。皆さんの回答はそのままです。'
+    board.innerHTML=question+'<div class="alert"><h3>'+esc(errTitle)+'</h3><p>'+esc(errDetail)+'</p></div>'+
+      (!spectator && host===me?'<button id="next">AIにもう一度考えてもらう</button><button id="skipAi" class="outline">AIなしでこのまま予想へ進む</button>':'<p>席亭の選択をお待ちください</p>')
+    if($('skipAi')) $('skipAi').onclick=()=>play({skipAi:true})
   }else if(phase==='write'){
     board.innerHTML=question+(s.myDone?'<h3>提出しました</h3><p>ほかの参加者を待っています（待機中は回答を修正できます）</p>':spectator?'<p>観戦中：思いついたら任意で回答できます（未回答でも進行します）</p>':'')+
       '<textarea id="answer" maxlength="60" placeholder="ここに一言（60文字まで）"></textarea><button id="submit">'+(s.myDone?'回答を修正する':'回答を出す')+'</button>'

@@ -46,6 +46,10 @@ h3{font-size:23px;margin:16px 0 10px}
 .result-author a{margin-left:8px;font-size:13px}
 .guess-line{font-size:14px;padding:3px 0;border-top:1px dashed #e2d5b5}
 #progress span.spec{border:1px solid #ebc37988;color:var(--gold)}
+.alert,.alert-bar{background:#fff0eb;color:#7a1c12;border:2px solid var(--red);border-radius:6px;padding:12px 16px;margin:12px 0;text-align:left;line-height:1.6}
+.alert h3{margin:0 0 6px;font-size:19px}
+.alert p{margin:0;font-size:14px}
+.alert-bar{margin:0 0 14px;font-size:14px}
 .flip{background:white;border:2px solid var(--ink);padding:22px 12px;animation:flip .45s ease-out}
 @keyframes flip{from{transform:perspective(500px) rotateX(90deg)}}
 #progress{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin:22px 0}

@@ -156,6 +156,44 @@ function isTokenOrRateLimitError(err){
   return err?.status === 429 || /429|RESOURCE_EXHAUSTED|quota|rate.?limit|token|too large|context/i.test(msg)
 }
 
+function classifyError(err){
+  const msg = String(err?.message || err || '')
+  const status = Number(err?.status || err?.code || 0)
+  if(status === 429 || /429|RESOURCE_EXHAUSTED|quota|rate.?limit|exceeded|too many requests|利用上限/i.test(msg)){
+    return {
+      code:'quota',
+      title:'AIのAPI利用上限に達しました',
+      detail:'APIの無料枠上限やレート制限を超過しています。しばらく待って再試行するか、「AIなしでこのまま予想へ進む」を選んで続けられます。'
+    }
+  }
+  if(status === 401 || status === 403 || /401|403|API_KEY|API key|UNAUTHENTICATED|PERMISSION_DENIED|GEMINI_API_KEY/i.test(msg)){
+    return {
+      code:'auth',
+      title:'AIのAPIキーが無効または未設定です',
+      detail:'サーバーの環境変数 GEMINI_API_KEY を確認してください。「AIなしでこのまま予想へ進む」を選んで続けることもできます。'
+    }
+  }
+  if(/同時生成/.test(msg)){
+    return {
+      code:'busy',
+      title:'AIの生成が混み合っています',
+      detail:'少し待ってから再試行するか、「AIなしでこのまま予想へ進む」を選べます。'
+    }
+  }
+  if(/重複/.test(msg)){
+    return {
+      code:'duplicate',
+      title:'AIの回答が他の回答と重複しました',
+      detail:'もう一度生成するか、「AIなしでこのまま予想へ進む」を選べます。'
+    }
+  }
+  return {
+    code:'error',
+    title:'AIの答えを用意できませんでした',
+    detail:'通信エラーまたは生成エラーが発生しました。再試行するか、「AIなしでこのまま予想へ進む」を選べます。'
+  }
+}
+
 async function generateWithGemini(aiClient,question,limit){
   const model = process.env.GEMINI_MODEL || DEFAULT_MODEL
   const thinkingLevel = process.env.GEMINI_THINKING_LEVEL || DEFAULT_THINKING_LEVEL
@@ -205,3 +243,4 @@ exports.buildSystemInstruction = buildSystemInstruction
 exports.getCorpusStats = getCorpusStats
 exports.reloadCorpus = reloadCorpus
 exports.getMode = getMode
+exports.classifyError = classifyError
